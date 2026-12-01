@@ -35,6 +35,25 @@ function mergeParams(req) {
       }
     }
   }
+  // Normalize single-word & camelCase aliases (GHL CAP camelCases snake_case keys!)
+  const aliasMap = [
+    ['especialidade_ou_medico', ['especialidade', 'especialidadeOuMedico', 'tratamento', 'medico']],
+    ['nome_paciente', ['nome', 'nomePaciente', 'name']],
+    ['telefone', ['phone', 'telefono', 'telemovel']],
+    ['nova_data', ['data', 'novaData', 'dataIso', 'data_iso']],
+    ['nova_hora', ['hora', 'novaHora']],
+    ['modo_operacao', ['modo', 'modoOperacao']],
+  ];
+  for (const [target, sources] of aliasMap) {
+    if (!merged[target]) {
+      for (const s of sources) {
+        if (merged[s]) {
+          merged[target] = merged[s];
+          break;
+        }
+      }
+    }
+  }
   if (!merged.action) merged.action = 'consultar_horarios';
   if (!merged.canal) merged.canal = 'chat';
   return merged;
@@ -49,12 +68,19 @@ export default async function handler(req, res) {
   try {
     const params = mergeParams(req);
     const canal = String(params.canal || 'chat').toLowerCase();
-    const action = String(params.action || 'consultar_horarios').toLowerCase();
+    const origAction = String(params.action || 'consultar_horarios').toLowerCase();
+    const gasParams = { ...params };
+    if (origAction === 'verificar_consulta') {
+      gasParams.action = 'consultar_horarios';
+    }
+    if (origAction === 'agendar_consulta' && !gasParams.modo_operacao) {
+      gasParams.modo_operacao = 'agendar_nova';
+    }
 
     const upstream = await fetch(GAS_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(params),
+      body: JSON.stringify(gasParams),
       redirect: 'follow',
     });
 
@@ -69,12 +95,36 @@ export default async function handler(req, res) {
         http_status: upstream.status,
         resumo_voz:
           canal === 'voz'
-            ? 'Neste momento não consegui aceder à agenda. Pergunte se prefere que a nossa receção ligue de volta.'
+            ? 'Neste momento não consegui aceder à agenda. Pergunte se prefere que transfira para a receção.'
             : undefined,
       });
     }
 
-    if (action === 'consultar_horarios') {
+    if (origAction === 'verificar_consulta') {
+      const c = data.consulta_atual_encontrada || null;
+      if (c) {
+        return res.status(200).json({
+          ok: true,
+          tem_consulta: true,
+          data_iso: c.data_iso || '',
+          data_pt: c.data_pt || '',
+          hora: c.hora || '',
+          medico: c.medico || '',
+          resumo_consulta: `Consulta encontrada: ${c.data_pt || c.data_iso} às ${c.hora} com ${c.medico}.`,
+        });
+      }
+      return res.status(200).json({
+        ok: true,
+        tem_consulta: false,
+        data_iso: '',
+        data_pt: '',
+        hora: '',
+        medico: '',
+        resumo_consulta: 'Não encontrámos nenhuma consulta futura marcada com este número de telemóvel.',
+      });
+    }
+
+    if (origAction === 'consultar_horarios') {
       const vagas = Array.isArray(data.vagas_disponiveis) ? [...data.vagas_disponiveis] : [];
       const outro = Array.isArray(data.vagas_mais_proximas_outro_periodo)
         ? [...data.vagas_mais_proximas_outro_periodo]
@@ -102,7 +152,6 @@ export default async function handler(req, res) {
         });
       }
 
-      // Canal CHAT: ZERO resumo_voz! Prepend much-closer alternative slots right at top of vagas_disponiveis
       const combined = [];
       const seen = new Set();
       for (const v of outro) {

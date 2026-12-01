@@ -131,16 +131,81 @@ export default async function handler(req, res) {
         : [];
 
       if (canal === 'voz') {
-        const lista = outro.length > 0 ? [...outro, ...vagas.slice(0, 2)] : vagas;
+        const allRaw = [];
+        const seenVoz = new Set();
+        for (const v of [...outro, ...vagas]) {
+          if (!v || !v.data_iso || !v.hora) continue;
+          const key = `${v.data_iso}|${v.hora}|${v.medico || ''}`;
+          if (!seenVoz.has(key)) {
+            seenVoz.add(key);
+            allRaw.push(v);
+          }
+        }
+        allRaw.sort((a, b) =>
+          `${a.data_iso} ${a.hora}`.localeCompare(`${b.data_iso} ${b.hora}`)
+        );
+
+        // Group chronologically by day and pick up to 2 well-spaced slots per day
+        const byDay = [];
+        const dayMap = new Map();
+        for (const v of allRaw) {
+          if (!dayMap.has(v.data_iso)) {
+            const arr = [];
+            dayMap.set(v.data_iso, arr);
+            byDay.push({ data_iso: v.data_iso, slots: arr });
+          }
+          dayMap.get(v.data_iso).push(v);
+        }
+
+        const pickUpToTwo = (slots) => {
+          if (slots.length <= 2) return slots;
+          const first = slots[0];
+          const toMin = (h) => {
+            const [hh, mm] = String(h || '0:0').split(':').map(Number);
+            return (hh || 0) * 60 + (mm || 0);
+          };
+          const m0 = toMin(first.hora);
+          const spaced = slots.find((s, i) => i > 0 && toMin(s.hora) - m0 >= 60);
+          return [first, spaced || slots[1]];
+        };
+
+        const topDays = byDay.slice(0, 2).map((d) => ({
+          data_iso: d.data_iso,
+          slots: pickUpToTwo(d.slots),
+        }));
+
+        const lista = [];
+        for (const d of topDays) {
+          for (const s of d.slots) lista.push(s);
+        }
+
         const fmt = (v) =>
           v ? `${v.data_hora_pt} com ${v.medico} (data_iso=${v.data_iso}, hora=${v.hora})` : '';
-        const resumo =
-          data.resumo_voz ||
-          (lista.length > 0
-            ? `VAGAS REAIS LIVRES VERIFICADAS: 1) ${fmt(lista[0])}${
-                lista[1] ? `; 2) ${fmt(lista[1])}` : ''
-              }. Proponha logo estas 2 vagas e pergunte se alguma serve ou se prefere outra data.`
-            : 'SEM_VAGAS_NESSE_FILTRO: Não há vaga livre nessa preferência exata. Pergunte que outra data ou período prefere.');
+
+        let resumo;
+        if (topDays.length > 0) {
+          const dayParts = topDays.map((d, idx) => {
+            const s1 = d.slots[0];
+            const diaPt = String(s1.data_hora_pt || d.data_iso).split(' às ')[0];
+            if (d.slots.length >= 2) {
+              const s2 = d.slots[1];
+              const h1 = String(s1.hora).replace(':', 'h');
+              const h2 = String(s2.hora).replace(':', 'h');
+              const medPart =
+                s1.medico === s2.medico
+                  ? `com ${s1.medico}`
+                  : `(${h1} com ${s1.medico}; ${h2} com ${s2.medico})`;
+              return `Dia ${idx + 1}: ${diaPt} às ${h1} [data_iso=${s1.data_iso}, hora=${s1.hora}] ou às ${h2} [data_iso=${s2.data_iso}, hora=${s2.hora}] ${medPart}`;
+            }
+            return `Dia ${idx + 1}: ${fmt(s1)}`;
+          });
+          resumo = `VAGAS REAIS LIVRES VERIFICADAS (ATÉ 2 OPÇÕES POR DIA): ${dayParts.join(
+            '; '
+          )}. Quando um dia tiver 2 horários disponíveis, proponha logo as 2 opções desse dia (e se o primeiro dia só tiver 1 horário, proponha também o Dia 2) e pergunte qual prefere ou se prefere outra data.`;
+        } else {
+          resumo =
+            'SEM_VAGAS_NESSE_FILTRO: Não há vaga livre nessa preferência exata. Pergunte que outra data ou período prefere.';
+        }
 
         return res.status(200).json({
           ok: Boolean(data.ok),

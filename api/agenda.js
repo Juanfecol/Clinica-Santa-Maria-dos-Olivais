@@ -255,7 +255,7 @@ export default async function handler(req, res) {
           data.mensagem ||
           data.message ||
           (data.ok
-            ? `Operação concluída com sucesso para ${data.nova_data_pt || data.data_iso || ''} às ${data.nova_hora || data.hora || ''} com ${data.medico || ''}.`
+            ? (origAction === 'nao_confirmar_pos19h' ? `A consulta de ${data.horario_libertado || data.data_pt || ''} com ${data.medico || ''} foi desmarcada com sucesso.` : `Operação concluída com sucesso para ${data.nova_data_pt || data.data_iso || ''} às ${data.nova_hora || data.hora || ''} com ${data.medico || ''}.`)
             : `Não foi possível concluir: ${data.error || 'horário indisponível'}`),
         medico: data.medico || '',
         data_iso: data.nova_data || data.data_iso || '',

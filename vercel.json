@@ -1,5 +1,7 @@
 {
   "rewrites": [
-    { "source": "/((?!api/).*)", "destination": "/index.html" }
+    { "source": "/falar", "destination": "/falar.html" },
+    { "source": "/falar/", "destination": "/falar.html" },
+    { "source": "/((?!api/|falar\\.html).*)", "destination": "/index.html" }
   ]
 }

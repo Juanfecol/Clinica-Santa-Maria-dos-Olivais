@@ -54,6 +54,19 @@ function mergeParams(req) {
       }
     }
   }
+  // Restore '+' stripped when GET query params decode '+41...' / '+351...' as space
+  for (const pk of ['telefone', 'telefono', 'phone']) {
+    if (merged[pk]) {
+      const raw = String(merged[pk]).trim();
+      const digits = raw.replace(/\D/g, '');
+      if (!raw.startsWith('+') && digits.length >= 10 && digits.length <= 15) {
+        merged[pk] = digits.startsWith('00') ? `+${digits.slice(2)}` : `+${digits}`;
+      } else if (!raw.startsWith('+') && digits.length === 9 && /^[239]/.test(digits)) {
+        merged[pk] = `+351${digits}`;
+      }
+    }
+  }
+  if (merged.telefone && !merged.telefono) merged.telefono = merged.telefone;
   if (!merged.action) merged.action = 'consultar_horarios';
   if (!merged.canal) merged.canal = 'chat';
   return merged;
@@ -69,8 +82,10 @@ export default async function handler(req, res) {
     const params = mergeParams(req);
     const canal = String(params.canal || 'chat').toLowerCase();
     const origAction = String(params.action || 'consultar_horarios').toLowerCase();
+    const isVerificarConsulta =
+      origAction === 'verificar_consulta' || origAction === 'verificar_consulta_paciente';
     const gasParams = { ...params };
-    if (origAction === 'verificar_consulta') {
+    if (isVerificarConsulta) {
       gasParams.action = 'consultar_horarios';
     }
     if (origAction === 'agendar_consulta' && !gasParams.modo_operacao) {
@@ -100,7 +115,7 @@ export default async function handler(req, res) {
       });
     }
 
-    if (origAction === 'verificar_consulta') {
+    if (isVerificarConsulta) {
       const c = data.consulta_atual_encontrada || null;
       if (c) {
         return res.status(200).json({
@@ -255,11 +270,11 @@ export default async function handler(req, res) {
           data.mensagem ||
           data.message ||
           (data.ok
-            ? (origAction === 'nao_confirmar_pos19h' ? `A consulta de ${data.horario_libertado || data.data_pt || ''} com ${data.medico || ''} foi desmarcada com sucesso.` : `Operação concluída com sucesso para ${data.nova_data_pt || data.data_iso || ''} às ${data.nova_hora || data.hora || ''} com ${data.medico || ''}.`)
+            ? `Operação concluída com sucesso para ${data.nova_data_pt || data.data_iso || ''} às ${data.nova_hora_pt || data.nova_hora || data.hora || ''} com ${data.medico || ''}.`
             : `Não foi possível concluir: ${data.error || 'horário indisponível'}`),
         medico: data.medico || '',
         data_iso: data.nova_data || data.data_iso || '',
-        hora: data.nova_hora || data.hora || '',
+        hora: data.nova_hora_pt || data.nova_hora || data.hora || '',
       });
     }
 
